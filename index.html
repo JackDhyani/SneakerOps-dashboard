@@ -327,7 +327,7 @@ var cfg = (function () {
   return { key: c.key || DEFAULT_KEY, interval: c.interval || DEFAULT_INTERVAL, extras: !!c.extras, theme: c.theme === "light" || c.theme === "dark" ? c.theme : "auto" };
 })();
 function saveCfg() { ls("sneakerops.v2", JSON.stringify(cfg)); }
-var st = { view: "overview", sheet: "all", band: "all", q: "", sk: "age", asc: false, limit: 100, trend: "month", chk: "tracking", month: "all", from: "", to: "", sq: "", scope: "all", sdate: false, rateVendor: "all", rendered: false, vsel: "all", vtab: "all", vbd: "month", vmonth: "all", vband: "all", vq: "", metric: "count", dismissBanner: false, delivVendor: "all", delivBracket: "all", delivQ: "", delivSort: "dd_desc", delivLimit: 100 };
+var st = { view: "overview", sheet: "all", band: "all", q: "", sk: "age", asc: false, limit: 100, trend: "month", chk: "tracking", month: "all", from: "", to: "", sq: "", scope: "all", sdate: false, rateVendor: "all", rendered: false, vsel: "all", vtab: "all", vbd: "month", vmonth: "all", vband: "all", vq: "", metric: "count", dismissBanner: false, delivVendor: "all", delivBracket: "all", delivExactDays: "", delivMinDays: "", delivMaxDays: "", delivDateType: "od", delivExactDate: "", delivDateFrom: "", delivDateTo: "", delivQ: "", delivSort: "dd_desc", delivLimit: 100 };
 function vendorOf(name) {
   var s = String(name || "").toUpperCase();
   if (s.indexOf("SHIVIL") >= 0) return "SHIVIL";
@@ -1366,6 +1366,20 @@ function pgRates() {
 }
 
 function delivRowHtml(r, idx) {
+  if (r.isCancel) {
+    return '<tr>' +
+      '<td style="color:var(--mute);font-size:12px">' + (idx + 1) + '</td>' +
+      '<td><b class="pill deep" style="font-size:11px">' + esc(r.vendor) + '</b></td>' +
+      '<td><button type="button" class="btn-copy" data-copy-precode="' + esc(r.orderNo) + '" title="Click to copy order #" style="background:none;border:none;cursor:pointer;padding:0;font-family:monospace;font-size:12px;color:var(--pri);font-weight:700">' + esc(r.orderNo || "-") + '</button></td>' +
+      '<td><b>' + esc(r.product) + '</b>' + (r.size ? ' <span class="pill" style="font-size:10px;margin-left:4px">' + esc(r.size) + '</span>' : '') + '</td>' +
+      '<td style="white-space:nowrap;font-size:12px;color:var(--ink)">' + esc(r.date || "-") + '</td>' +
+      '<td style="white-space:nowrap;font-size:12px"><span class="pill deep">🚫 CANCELLED</span></td>' +
+      '<td style="white-space:nowrap"><span class="pill bad" style="font-size:11px">Cancelled (' + (r.days || 0) + 'd)</span></td>' +
+      '<td><span style="font-family:monospace;font-size:11px;color:var(--bad);font-weight:700">CANCEL</span></td>' +
+      '<td style="font-weight:600;text-align:right">' + (r.amount ? inr(r.amount) : "-") + '</td>' +
+    '</tr>';
+  }
+
   var pillCls = "good", pillLabel = "<21d Fast";
   if (r.days > 30) {
     pillCls = "bad";
@@ -1433,7 +1447,7 @@ function copyDelivList(list) {
   });
 }
 
-function pgDeliveryCheck() {
+function getCurrentDelivFilteredList() {
   var fullList = data.delivery || [];
   if (!fullList.length && typeof DELIVERY_ORDERS !== "undefined") {
     data.delivery = DELIVERY_ORDERS.map(function (d) {
@@ -1441,103 +1455,52 @@ function pgDeliveryCheck() {
     });
     fullList = data.delivery;
   }
-
-  var vList = ["all", "SHIVIL", "SAMEER", "CDC / ZENTRA", "GURKIRAT"];
-  var vCounts = {};
-  vList.forEach(function (v) {
-    vCounts[v] = fullList.filter(function (r) { return v === "all" || r.vendor === v; }).length;
+  var fullCancels = (data.cancels || []).map(function (c) {
+    return {
+      vendor: c.vendor || "OTHER",
+      orderNo: c.precode || c.orderNo || "-",
+      barcode: c.barcode || "CANCEL",
+      product: c.product || "-",
+      size: c.size || "",
+      date: c.date || "",
+      deliveryDate: "CANCELLED",
+      days: c.age || 0,
+      amount: c.amount || 0,
+      isCancel: true
+    };
   });
-
-  var vendorFiltersHtml = '<div class="filters" style="margin-bottom:12px">' +
-    vList.map(function (v) {
-      var name = v === "all" ? "All Vendors" : v;
-      return '<button type="button" data-deliv-vendor="' + v + '" aria-pressed="' + (st.delivVendor === v) + '">' + name + ' · ' + vCounts[v] + '</button>';
-    }).join("") + '</div>';
-
-  var pool = (st.delivVendor === "all") ? fullList : fullList.filter(function (r) { return r.vendor === st.delivVendor; });
-  var totalN = pool.length || 1;
-  var sumDays = pool.reduce(function (a, r) { return a + (r.days || 0); }, 0);
-  var avgDays = Math.round(sumDays / totalN * 10) / 10;
-  var daysSorted = pool.map(function (r) { return r.days; }).sort(function (a, b) { return a - b; });
-  var medianDays = daysSorted.length ? daysSorted[Math.floor(daysSorted.length / 2)] : 0;
-  var fastN = pool.filter(function (r) { return r.days < 21; }).length;
-  var midN = pool.filter(function (r) { return r.days >= 21 && r.days <= 28; }).length;
-  var delayedN = pool.filter(function (r) { return r.days > 25; }).length;
-  var lateN = pool.filter(function (r) { return r.days > 28; }).length;
-  var late30N = pool.filter(function (r) { return r.days > 30; }).length;
-
-  var kpisHtml = '<div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));margin-bottom:16px">' +
-    '<div class="card kpi-card">' +
-      '<div class="k-h"><span>📦 Total Delivered</span><span class="k-act">All Time</span></div>' +
-      '<div class="k-b"><b>' + pool.length.toLocaleString("en-IN") + '</b><span class="pill good">Orders</span></div>' +
-      '<div style="font-size:11px;color:var(--mute);margin-top:4px">Orders with barcode recorded</div>' +
-    '</div>' +
-    '<div class="card kpi-card">' +
-      '<div class="k-h"><span>⏱️ Average Turnaround</span><span class="k-act">SLA</span></div>' +
-      '<div class="k-b"><b>' + avgDays + ' days</b><span class="pill ' + (avgDays <= 21 ? "good" : "warn") + '">Median ' + medianDays + 'd</span></div>' +
-      '<div style="font-size:11px;color:var(--mute);margin-top:4px">Order date to barcode pasted</div>' +
-    '</div>' +
-    '<div class="card kpi-card" data-deliv-bracket="delayed" tabindex="0" role="button" aria-label="Delayed Delivered (>25 days)" style="cursor:pointer;border-left:3px solid var(--bad)">' +
-      '<div class="k-h"><span style="color:var(--bad)">⚠️ Delayed Delivered</span><span class="k-act">View &rarr;</span></div>' +
-      '<div class="k-b"><b>' + delayedN.toLocaleString("en-IN") + '</b><span class="pill bad">' + Math.round(delayedN / totalN * 100) + '%</span></div>' +
-      '<div style="font-size:11px;color:var(--mute);margin-top:4px">&gt;25d turnaround (' + lateN + ' &gt;28d)</div>' +
-    '</div>' +
-    '<div class="card kpi-card" data-deliv-bracket="fast" tabindex="0" role="button" aria-label="Fast Delivery (<21 days)" style="cursor:pointer">' +
-      '<div class="k-h"><span>⚡ Fast (&lt;21d)</span><span class="k-act">View &rarr;</span></div>' +
-      '<div class="k-b"><b>' + fastN.toLocaleString("en-IN") + '</b><span class="pill good">' + Math.round(fastN / totalN * 100) + '%</span></div>' +
-      '<div style="font-size:11px;color:var(--mute);margin-top:4px">Delivered within 3 weeks</div>' +
-    '</div>' +
-    '<div class="card kpi-card" data-deliv-bracket="mid" tabindex="0" role="button" aria-label="Standard Delivery (21-28 days)" style="cursor:pointer">' +
-      '<div class="k-h"><span>✓ Standard (21-28d)</span><span class="k-act">View &rarr;</span></div>' +
-      '<div class="k-b"><b>' + midN.toLocaleString("en-IN") + '</b><span class="pill warn">' + Math.round(midN / totalN * 100) + '%</span></div>' +
-      '<div style="font-size:11px;color:var(--mute);margin-top:4px">Within 3 to 4 weeks</div>' +
-    '</div>' +
-  '</div>';
-
-  var bracketFilterHtml = '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:14px">' +
-    '<div class="seg" role="tablist">' +
-      '<button type="button" data-deliv-bracket="all" aria-selected="' + (st.delivBracket === "all") + '">All orders (' + pool.length + ')</button>' +
-      '<button type="button" data-deliv-bracket="delayed" aria-selected="' + (st.delivBracket === "delayed") + '" style="' + (st.delivBracket === "delayed" ? "background:var(--bad);color:#fff;" : "color:var(--bad);font-weight:700;") + '">⚠️ Delayed Delivered &gt;25d (' + delayedN + ')</button>' +
-      '<button type="button" data-deliv-bracket="late" aria-selected="' + (st.delivBracket === "late") + '">🔴 Late &gt;28d (' + lateN + ')</button>' +
-      '<button type="button" data-deliv-bracket="late30" aria-selected="' + (st.delivBracket === "late30") + '">🚨 Severe &gt;30d (' + late30N + ')</button>' +
-      '<button type="button" data-deliv-bracket="fast" aria-selected="' + (st.delivBracket === "fast") + '">⚡ &lt;21d Fast (' + fastN + ')</button>' +
-      '<button type="button" data-deliv-bracket="mid" aria-selected="' + (st.delivBracket === "mid") + '">✓ 21-28d (' + midN + ')</button>' +
-    '</div>' +
-  '</div>';
-
-  var list = pool.slice();
-  if (st.delivBracket === "delayed") list = list.filter(function (r) { return r.days > 25; });
-  else if (st.delivBracket === "late" || st.delivBracket === "late28") list = list.filter(function (r) { return r.days > 28; });
-  else if (st.delivBracket === "late30") list = list.filter(function (r) { return r.days > 30; });
-  else if (st.delivBracket === "fast") list = list.filter(function (r) { return r.days < 21; });
-  else if (st.delivBracket === "mid") list = list.filter(function (r) { return r.days >= 21 && r.days <= 28; });
-
-  var dq = (st.delivQ || "").trim().toLowerCase();
-  if (dq) {
-    list = list.filter(function (r) {
-      return [r.vendor, r.orderNo, r.barcode, r.product, r.size, r.date, r.deliveryDate, String(r.days)].join(" ").toLowerCase().indexOf(dq) >= 0;
-    });
+  var isCancelView = (st.delivBracket === "cancel");
+  var pool = isCancelView ? fullCancels : fullList;
+  if (st.delivVendor !== "all") {
+    pool = pool.filter(function (r) { return r.vendor === st.delivVendor; });
   }
 
-  if (st.delivSort === "days_desc") list.sort(function (a, b) { return (b.days || 0) - (a.days || 0); });
-  else if (st.delivSort === "days_asc") list.sort(function (a, b) { return (a.days || 0) - (b.days || 0); });
-  else if (st.delivSort === "od_desc") list.sort(function (a, b) { return (b.date || "").localeCompare(a.date || ""); });
-  else if (st.delivSort === "od_asc") list.sort(function (a, b) { return (a.date || "").localeCompare(b.date || ""); });
-  else if (st.delivSort === "dd_asc") list.sort(function (a, b) { return (a.deliveryDate || "").localeCompare(b.deliveryDate || ""); });
-  else list.sort(function (a, b) { return (b.deliveryDate || "").localeCompare(a.deliveryDate || ""); });
+  var list = getCurrentDelivFilteredList();
 
   var limit = st.delivLimit || 100;
   var shown = list.slice(0, limit);
 
-  var searchAndDropdownFilterHtml = '<div class="filters" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px">' +
-    '<input class="tbl-search" id="delivSearch" type="search" placeholder="Filter by product, order #, barcode, size…" aria-label="Filter this table" value="' + esc(st.delivQ || "") + '" style="flex:1;min-width:260px">' +
+  var hasGranularFilters = (st.delivExactDays !== "" || st.delivMinDays !== "" || st.delivMaxDays !== "" || st.delivExactDate || st.delivDateFrom || st.delivDateTo || st.delivBracket !== "all" || st.delivQ);
+
+  var searchAndDropdownFilterHtml = '<div class="filters" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">' +
+    '<input class="tbl-search" id="delivSearch" type="search" placeholder="Filter by product, order #, barcode, size…" aria-label="Filter this table" value="' + esc(st.delivQ || "") + '" style="flex:1;min-width:240px">' +
     '<select class="sel" id="delivDaysFilter" style="font-size:12px;padding:7px 12px;border-radius:8px;background:var(--card);color:var(--ink);border:1px solid var(--line);font-weight:600">' +
-      '<option value="all"' + (st.delivBracket === "all" ? " selected" : "") + '>⏱ Days of Delivery: All (' + pool.length + ')</option>' +
+      '<option value="all"' + (st.delivBracket === "all" ? " selected" : "") + '>⏱ Days of Delivery: All (' + delivPool.length + ')</option>' +
       '<option value="delayed"' + (st.delivBracket === "delayed" ? " selected" : "") + '>⚠️ DELAYED DELIVERED (>25 days) · ' + delayedN + ' orders</option>' +
       '<option value="late"' + (st.delivBracket === "late" ? " selected" : "") + '>🔴 LATE DELIVERED (>28 days) · ' + lateN + ' orders</option>' +
       '<option value="late30"' + (st.delivBracket === "late30" ? " selected" : "") + '>🚨 SEVERE DELAY (>30 days) · ' + late30N + ' orders</option>' +
+      '<option value="late45"' + (st.delivBracket === "late45" ? " selected" : "") + '>🛑 Extreme Delay (>45 days)</option>' +
+      '<option value="late60"' + (st.delivBracket === "late60" ? " selected" : "") + '>🛑 Extreme Delay (>60 days)</option>' +
       '<option value="mid"' + (st.delivBracket === "mid" ? " selected" : "") + '>✓ Standard Delivery (21–28 days) · ' + midN + ' orders</option>' +
       '<option value="fast"' + (st.delivBracket === "fast" ? " selected" : "") + '>⚡ Fast Delivery (<21 days) · ' + fastN + ' orders</option>' +
+      '<option value="d1_7"' + (st.delivBracket === "d1_7" ? " selected" : "") + '>⚡ Ultra-Fast (1–7 days)</option>' +
+      '<option value="d8_14"' + (st.delivBracket === "d8_14" ? " selected" : "") + '>⚡ Express (8–14 days)</option>' +
+      '<option value="d15_20"' + (st.delivBracket === "d15_20" ? " selected" : "") + '>⏱ 15–20 days</option>' +
+      '<option value="d21_25"' + (st.delivBracket === "d21_25" ? " selected" : "") + '>⏱ 21–25 days</option>' +
+      '<option value="d26_28"' + (st.delivBracket === "d26_28" ? " selected" : "") + '>⏱ 26–28 days</option>' +
+      '<option value="d29_30"' + (st.delivBracket === "d29_30" ? " selected" : "") + '>⏱ 29–30 days</option>' +
+      '<option value="d31_45"' + (st.delivBracket === "d31_45" ? " selected" : "") + '>⏱ 31–45 days</option>' +
+      '<option value="cancel"' + (st.delivBracket === "cancel" ? " selected" : "") + '>🚫 CANCELLED ORDERS · ' + cancelN + ' orders</option>' +
     '</select>' +
     '<select class="sel" id="delivSort" style="font-size:12px;padding:7px 12px;border-radius:8px;background:var(--card);color:var(--ink);border:1px solid var(--line)">' +
       '<option value="dd_desc"' + (st.delivSort === "dd_desc" ? " selected" : "") + '>Sort: Delivery Date (Newest first)</option>' +
@@ -1547,29 +1510,61 @@ function pgDeliveryCheck() {
     '</select>' +
   '</div>';
 
+  var granularFiltersToolbarHtml = '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--soft);padding:8px 12px;border-radius:10px;margin-bottom:14px;font-size:12px;border:1px solid var(--line)">' +
+    '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
+      '<b style="color:var(--ink);display:flex;align-items:center;gap:4px">📅 Date:</b>' +
+      '<select id="delivDateType" style="font-size:11px;padding:3px 6px;border-radius:6px;background:var(--card);color:var(--ink);border:1px solid var(--line)">' +
+        '<option value="od"' + (st.delivDateType === "od" ? " selected" : "") + '>Order Date</option>' +
+        '<option value="dd"' + (st.delivDateType === "dd" ? " selected" : "") + '>Barcode Pasted Date</option>' +
+      '</select>' +
+      '<label style="display:flex;align-items:center;gap:4px;color:var(--mute)">' +
+        'Single: <input type="date" id="delivExactDate" value="' + esc(st.delivExactDate || "") + '" title="Filter to a single specific date" style="font-size:11px;padding:3px 6px;border-radius:6px;background:var(--card);color:var(--ink);border:1px solid var(--line)">' +
+      '</label>' +
+      '<label style="display:flex;align-items:center;gap:4px;color:var(--mute)">' +
+        'From: <input type="date" id="delivDateFrom" value="' + esc(st.delivDateFrom || "") + '" style="font-size:11px;padding:3px 6px;border-radius:6px;background:var(--card);color:var(--ink);border:1px solid var(--line)">' +
+      '</label>' +
+      '<label style="display:flex;align-items:center;gap:4px;color:var(--mute)">' +
+        'To: <input type="date" id="delivDateTo" value="' + esc(st.delivDateTo || "") + '" style="font-size:11px;padding:3px 6px;border-radius:6px;background:var(--card);color:var(--ink);border:1px solid var(--line)">' +
+      '</label>' +
+    '</div>' +
+    '<div style="height:18px;width:1px;background:var(--line)"></div>' +
+    '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
+      '<b style="color:var(--ink);display:flex;align-items:center;gap:4px">⏱️ Days:</b>' +
+      '<label style="display:flex;align-items:center;gap:4px;color:var(--mute)">' +
+        'Exact day: <input type="number" id="delivExactDays" min="0" max="365" placeholder="e.g. 17" value="' + esc(st.delivExactDays || "") + '" title="Filter to exact days count" style="width:70px;font-size:11px;padding:3px 6px;border-radius:6px;background:var(--card);color:var(--ink);border:1px solid var(--line);font-weight:700">' +
+      '</label>' +
+      '<label style="display:flex;align-items:center;gap:4px;color:var(--mute)">' +
+        'Between: <input type="number" id="delivMinDays" min="0" placeholder="Min" value="' + esc(st.delivMinDays || "") + '" style="width:48px;font-size:11px;padding:3px 6px;border-radius:6px;background:var(--card);color:var(--ink);border:1px solid var(--line)">' +
+        '- <input type="number" id="delivMaxDays" min="0" placeholder="Max" value="' + esc(st.delivMaxDays || "") + '" style="width:48px;font-size:11px;padding:3px 6px;border-radius:6px;background:var(--card);color:var(--ink);border:1px solid var(--line)">' +
+      '</label>' +
+    '</div>' +
+    (hasGranularFilters ? '<button class="btn soft" type="button" data-act="deliv-clear" style="padding:3px 8px;font-size:11px;margin-left:auto;color:var(--pri)">✕ Reset filters</button>' : '') +
+  '</div>';
+
   var tableHtmlStr = '<div class="scroll"><table style="min-width:980px"><thead><tr>' +
     '<th style="width:40px">#</th>' +
     '<th>Vendor</th>' +
     '<th>Order / Precode</th>' +
     '<th>Product & Size</th>' +
     '<th class="s" data-deliv-sort-k="od" style="cursor:pointer;white-space:nowrap" title="Click to sort by Order Date">Order Date' + (st.delivSort === "od_desc" ? " ▼" : (st.delivSort === "od_asc" ? " ▲" : "")) + '</th>' +
-    '<th class="s" data-deliv-sort-k="dd" style="cursor:pointer;white-space:nowrap" title="Click to sort by Barcode Pasted Date">Barcode Pasted Date' + (st.delivSort === "dd_desc" ? " ▼" : (st.delivSort === "dd_asc" ? " ▲" : "")) + '</th>' +
+    '<th class="s" data-deliv-sort-k="dd" style="cursor:pointer;white-space:nowrap" title="Click to sort by Barcode Pasted Date">' + (isCancelView ? 'Status' : 'Barcode Pasted Date') + (st.delivSort === "dd_desc" ? " ▼" : (st.delivSort === "dd_asc" ? " ▲" : "")) + '</th>' +
     '<th class="s" data-deliv-sort-k="days" style="cursor:pointer;white-space:nowrap" title="Click to sort by Days of Delivery">Days of Delivery ⏱️' + (st.delivSort === "days_desc" ? " ▼" : (st.delivSort === "days_asc" ? " ▲" : "")) + '</th>' +
     '<th>Barcode</th>' +
     '<th style="text-align:right">Amount</th>' +
     '</tr></thead><tbody>' +
-    (shown.map(delivRowHtml).join("") || '<tr><td colspan="9" class="empty">No delivered orders match this filter.</td></tr>') +
+    (shown.map(delivRowHtml).join("") || '<tr><td colspan="9" class="empty">No orders match this filter. Try adjusting your date or days criteria.</td></tr>') +
     '</tbody></table></div>' +
     (list.length > limit ? '<div style="text-align:center;margin-top:16px"><button class="btn soft" type="button" data-act="more-deliv">Show 100 more (' + (list.length - limit) + ' left of ' + list.length + ')</button></div>' : '');
 
   return banner() +
-    '<div class="hello"><div><h1>Delivery Check</h1><p>Track turnaround times (Order Placed Date &rarr; Barcode Pasted Date) across all vendor orders.</p></div>' +
+    '<div class="hello"><div><h1>Delivery Check</h1><p>Track turnaround times (Order Placed Date &rarr; Barcode Pasted Date) and cancelled orders across vendors.</p></div>' +
     '<div class="btns"><button class="btn soft" type="button" data-act="copy-deliv">Copy chase list</button><button class="btn pri" type="button" data-act="csv-deliv">Export CSV</button></div></div>' +
     vendorFiltersHtml +
     kpisHtml +
     '<div class="card">' +
       bracketFilterHtml +
       searchAndDropdownFilterHtml +
+      granularFiltersToolbarHtml +
       tableHtmlStr +
     '</div>' +
     foot();
@@ -1734,6 +1729,20 @@ document.addEventListener("click", function (e) {
     render();
     return;
   }
+  if (t.getAttribute("data-act") === "deliv-clear") {
+    st.delivBracket = "all";
+    st.delivExactDays = "";
+    st.delivMinDays = "";
+    st.delivMaxDays = "";
+    st.delivExactDate = "";
+    st.delivDateFrom = "";
+    st.delivDateTo = "";
+    st.delivQ = "";
+    st.delivLimit = 100;
+    render();
+    toast("Delivery filters reset");
+    return;
+  }
   if (t.hasAttribute("data-deliv-bracket")) {
     st.delivBracket = t.getAttribute("data-deliv-bracket");
     st.delivLimit = 100;
@@ -1746,25 +1755,11 @@ document.addEventListener("click", function (e) {
     return;
   }
   if (t.getAttribute("data-act") === "csv-deliv") {
-    var fullDeliv = data.delivery || [];
-    var fList = (st.delivVendor === "all") ? fullDeliv : fullDeliv.filter(function (r) { return r.vendor === st.delivVendor; });
-    if (st.delivBracket === "delayed") fList = fList.filter(function (r) { return r.days > 25; });
-    else if (st.delivBracket === "late" || st.delivBracket === "late28") fList = fList.filter(function (r) { return r.days > 28; });
-    else if (st.delivBracket === "late30") fList = fList.filter(function (r) { return r.days > 30; });
-    else if (st.delivBracket === "fast") fList = fList.filter(function (r) { return r.days < 21; });
-    else if (st.delivBracket === "mid") fList = fList.filter(function (r) { return r.days >= 21 && r.days <= 28; });
-    exportDelivCsv(fList);
+    exportDelivCsv(getCurrentDelivFilteredList());
     return;
   }
   if (t.getAttribute("data-act") === "copy-deliv") {
-    var fullDeliv2 = data.delivery || [];
-    var fList2 = (st.delivVendor === "all") ? fullDeliv2 : fullDeliv2.filter(function (r) { return r.vendor === st.delivVendor; });
-    if (st.delivBracket === "delayed") fList2 = fList2.filter(function (r) { return r.days > 25; });
-    else if (st.delivBracket === "late" || st.delivBracket === "late28") fList2 = fList2.filter(function (r) { return r.days > 28; });
-    else if (st.delivBracket === "late30") fList2 = fList2.filter(function (r) { return r.days > 30; });
-    else if (st.delivBracket === "fast") fList2 = fList2.filter(function (r) { return r.days < 21; });
-    else if (st.delivBracket === "mid") fList2 = fList2.filter(function (r) { return r.days >= 21 && r.days <= 28; });
-    copyDelivList(fList2);
+    copyDelivList(getCurrentDelivFilteredList());
     return;
   }
   if (t.hasAttribute("data-vsel")) {
@@ -1862,15 +1857,45 @@ $("gq").addEventListener("input", function (e) {
   var f = $("sq"); if (f && f.focus) { f.focus(); if (f.setSelectionRange) f.setSelectionRange(v.length, v.length); }
 });
 document.addEventListener("change", function (e) {
-  if (e.target && e.target.id === "delivDaysFilter") {
+  var id = e.target && e.target.id;
+  if (id === "delivDaysFilter") {
     st.delivBracket = e.target.value;
     st.delivLimit = 100;
     render();
     return;
   }
-  if (e.target && e.target.id === "delivSort") {
+  if (id === "delivSort") {
     st.delivSort = e.target.value;
     render();
+    return;
+  }
+  if (id === "delivDateType") {
+    st.delivDateType = e.target.value;
+    st.delivLimit = 100;
+    render();
+    return;
+  }
+  if (id === "delivExactDate") {
+    st.delivExactDate = e.target.value;
+    st.delivDateFrom = "";
+    st.delivDateTo = "";
+    st.delivLimit = 100;
+    render();
+    return;
+  }
+  if (id === "delivDateFrom") {
+    st.delivDateFrom = e.target.value;
+    st.delivExactDate = "";
+    st.delivLimit = 100;
+    render();
+    return;
+  }
+  if (id === "delivDateTo") {
+    st.delivDateTo = e.target.value;
+    st.delivExactDate = "";
+    st.delivLimit = 100;
+    render();
+    return;
   }
 });
 document.addEventListener("input", function (e) {
@@ -1879,6 +1904,9 @@ document.addEventListener("input", function (e) {
   else if (id === "oq") { st.q = e.target.value; st.limit = 100; var L = filtered(); tbl.innerHTML = tableHtml(L, true, st.limit); cnt.textContent = count(L) + " lines, " + inr(sum(L, function (r) { return r.cur === "INR" ? r.amount : 0; })) + " at order price"; }
   else if (id === "vq") { st.vq = e.target.value; st.limit = 100; render(); }
   else if (id === "delivSearch") { st.delivQ = e.target.value; st.delivLimit = 100; render(); var inp = $("delivSearch"); if (inp && inp.focus) { inp.focus(); var v = inp.value; inp.value = ""; inp.value = v; } }
+  else if (id === "delivExactDays") { st.delivExactDays = e.target.value; st.delivMinDays = ""; st.delivMaxDays = ""; st.delivLimit = 100; render(); var inp2 = $("delivExactDays"); if (inp2 && inp2.focus) { inp2.focus(); var v2 = inp2.value; inp2.value = ""; inp2.value = v2; } }
+  else if (id === "delivMinDays") { st.delivMinDays = e.target.value; st.delivExactDays = ""; st.delivLimit = 100; render(); var inp3 = $("delivMinDays"); if (inp3 && inp3.focus) { inp3.focus(); var v3 = inp3.value; inp3.value = ""; inp3.value = v3; } }
+  else if (id === "delivMaxDays") { st.delivMaxDays = e.target.value; st.delivExactDays = ""; st.delivLimit = 100; render(); var inp4 = $("delivMaxDays"); if (inp4 && inp4.focus) { inp4.focus(); var v4 = inp4.value; inp4.value = ""; inp4.value = v4; } }
   else if (id === "calcPrice" || id === "calcDaily") { runCalc(); }
 });
 document.addEventListener("change", function (e) {
@@ -1909,6 +1937,8 @@ window.__app = { sync: sync, data: function () { return data; }, cfg: cfg, trans
 </script>
 </body>
 </html>
+
+
 
 
 
