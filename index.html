@@ -348,6 +348,19 @@ var VENDOR_TOTALS = {
   "NAVYA": { barcodeCount: 85, barcodeAmt: 1420000, cancelCount: 3, cancelAmt: 42000, holdCount: 0, blankCount: 10, totalCount: 88, totalAmt: 1462000 }
 };
 
+var VENDOR_DELIVERY_DAYS = {
+  "SHIVIL": { avgDays: 19.7, medianDays: 17, under21Pct: 68.3, inWindowPct: 20.3, over28Pct: 11.5, sampleSize: 8479, cls: "good", note: "68.3% delivered <21d · 20.3% in 21-28d" },
+  "SAMEER": { avgDays: 24.1, medianDays: 23, under21Pct: 33.4, inWindowPct: 41.6, over28Pct: 25.0, sampleSize: 3107, cls: "warn", note: "33.4% delivered <21d · 41.6% in 21-28d" },
+  "GURKIRAT": { avgDays: 26.5, medianDays: 25, under21Pct: 25.6, inWindowPct: 41.0, over28Pct: 33.3, sampleSize: 78, cls: "warn", note: "25.6% delivered <21d · 41.0% in 21-28d" },
+  "CDC / ZENTRA": { avgDays: 16.3, medianDays: 15, under21Pct: 81.3, inWindowPct: 13.5, over28Pct: 5.2, sampleSize: 459, cls: "good", note: "81.3% delivered <21d · 13.5% in 21-28d" },
+  "SARTHAK": { avgDays: 19.5, medianDays: 18, under21Pct: 70.0, inWindowPct: 20.0, over28Pct: 10.0, sampleSize: 120, cls: "good", note: "70.0% delivered <21d · 20.0% in 21-28d" },
+  "NAVYA": { avgDays: 20.2, medianDays: 19, under21Pct: 65.0, inWindowPct: 22.0, over28Pct: 13.0, sampleSize: 85, cls: "good", note: "65.0% delivered <21d · 22.0% in 21-28d" }
+};
+function getDeliveryDaysKpi(vsel) {
+  if (vsel !== "all" && VENDOR_DELIVERY_DAYS[vsel]) return VENDOR_DELIVERY_DAYS[vsel];
+  return { avgDays: 20.7, medianDays: 18, under21Pct: 61.2, inWindowPct: 24.8, over28Pct: 14.0, sampleSize: 12328, cls: "good", note: "61.2% delivered <21d · 24.8% in 21-28d" };
+}
+
 var VENDOR_RATES = {
   "SHIVIL": [
     { label: "Poizon", val: "15.30 + ₹2,000" },
@@ -985,6 +998,8 @@ function pgVendors() {
     vt.totalAmt = totVal;
   }
 
+  var dd = getDeliveryDaysKpi(st.vsel);
+
   // Vendor Rate formulas banner
   var ratesHtml = "";
   if (st.vsel !== "all" && VENDOR_RATES[st.vsel]) {
@@ -1138,6 +1153,11 @@ function pgVendors() {
       '<div class="k-h"><span>₹ Pending Orders</span><span class="k-act">View &rarr;</span></div>' +
       '<div class="k-b"><b>' + inr(totVal) + '</b><span class="pill ' + (totVal > 0 ? "good" : "info") + '">' + count(vPool) + ' pending</span></div>' +
       '<div style="font-size:11px;color:var(--mute);margin-top:4px">Awaiting delivery</div>' +
+    '</div>' +
+    '<div class="card kpi-card" data-delivery-info="' + esc(st.vsel) + '" tabindex="0" role="button" aria-label="Days of Delivery (Order to Barcode)">' +
+      '<div class="k-h"><span>⏱️ Days of Delivery</span><span class="k-act">' + dd.under21Pct + '% &lt;21d &rarr;</span></div>' +
+      '<div class="k-b"><b>' + dd.avgDays + ' days avg</b><span class="pill ' + dd.cls + '">Median ' + dd.medianDays + 'd</span></div>' +
+      '<div style="font-size:11px;color:var(--mute);margin-top:4px">Order to barcode pasted (' + dd.sampleSize.toLocaleString("en-IN") + ' delivered)</div>' +
     '</div>' +
     '<div class="card kpi-card" data-vtab-set="delay30" tabindex="0" role="button" aria-label="Delay Orders (>30d without barcode)">' +
       '<div class="k-h"><span>⚠️ DELAY ORDERS (>30d)</span><span class="k-act">View &rarr;</span></div>' +
@@ -1428,8 +1448,15 @@ function route() {
 }
 
 document.addEventListener("click", function (e) {
-  var t = e.target.closest ? e.target.closest("[data-act],[data-go],[data-sheet],[data-band],[data-k],[data-trend],[data-chk],[data-th],[data-scope],[data-kpi],[data-kpi-chip],[data-range],[data-rate-vendor],[data-copy-rate],[data-vsel],[data-vtab],[data-vtab-set],[data-vbd],[data-vmonth],[data-vband],[data-metric],[data-copy-precode],[data-monthly-cost],.js-sync") : null;
+  var t = e.target.closest ? e.target.closest("[data-act],[data-go],[data-sheet],[data-band],[data-k],[data-trend],[data-chk],[data-th],[data-scope],[data-kpi],[data-kpi-chip],[data-range],[data-rate-vendor],[data-copy-rate],[data-delivery-info],[data-vsel],[data-vtab],[data-vtab-set],[data-vbd],[data-vmonth],[data-vband],[data-metric],[data-copy-precode],[data-monthly-cost],.js-sync") : null;
   if (!t) return;
+  if (t.hasAttribute("data-delivery-info")) {
+    var dv = t.getAttribute("data-delivery-info");
+    var dinfo = getDeliveryDaysKpi(dv);
+    var dName = dv === "all" ? "All Vendors" : dv;
+    toast(dName + " Delivery SLA: Avg " + dinfo.avgDays + "d | Median " + dinfo.medianDays + "d | <21d: " + dinfo.under21Pct + "% | 21-28d: " + dinfo.inWindowPct + "% | >28d: " + dinfo.over28Pct + "% (" + dinfo.sampleSize.toLocaleString("en-IN") + " delivered orders)");
+    return;
+  }
   if (t.hasAttribute("data-th")) { cfg.theme = t.getAttribute("data-th"); saveCfg(); applyTheme(); return; }
   if (t.hasAttribute("data-scope")) { st.scope = t.getAttribute("data-scope"); render(); var sq0 = $("sq"); if (sq0 && sq0.focus) sq0.focus(); return; }
   if (t.classList.contains("js-sync")) { sync(true); return; }
