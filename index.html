@@ -1475,8 +1475,172 @@ function getCurrentDelivFilteredList() {
     pool = pool.filter(function (r) { return r.vendor === st.delivVendor; });
   }
 
-  var list = getCurrentDelivFilteredList();
+  var list = pool.slice();
+  if (st.delivBracket === "cancel") {
+  } else if (st.delivBracket === "delayed") list = list.filter(function (r) { return r.days > 25; });
+  else if (st.delivBracket === "late" || st.delivBracket === "late28") list = list.filter(function (r) { return r.days > 28; });
+  else if (st.delivBracket === "late30") list = list.filter(function (r) { return r.days > 30; });
+  else if (st.delivBracket === "late45") list = list.filter(function (r) { return r.days > 45; });
+  else if (st.delivBracket === "late60") list = list.filter(function (r) { return r.days > 60; });
+  else if (st.delivBracket === "fast") list = list.filter(function (r) { return r.days < 21; });
+  else if (st.delivBracket === "mid") list = list.filter(function (r) { return r.days >= 21 && r.days <= 28; });
+  else if (st.delivBracket === "d1_7") list = list.filter(function (r) { return r.days >= 1 && r.days <= 7; });
+  else if (st.delivBracket === "d8_14") list = list.filter(function (r) { return r.days >= 8 && r.days <= 14; });
+  else if (st.delivBracket === "d15_20") list = list.filter(function (r) { return r.days >= 15 && r.days <= 20; });
+  else if (st.delivBracket === "d21_25") list = list.filter(function (r) { return r.days >= 21 && r.days <= 25; });
+  else if (st.delivBracket === "d26_28") list = list.filter(function (r) { return r.days >= 26 && r.days <= 28; });
+  else if (st.delivBracket === "d29_30") list = list.filter(function (r) { return r.days >= 29 && r.days <= 30; });
+  else if (st.delivBracket === "d31_45") list = list.filter(function (r) { return r.days >= 31 && r.days <= 45; });
 
+  if (st.delivExactDays !== "" && !isNaN(Number(st.delivExactDays))) {
+    var ed = Number(st.delivExactDays);
+    list = list.filter(function (r) { return r.days === ed; });
+  }
+  if (st.delivMinDays !== "" && !isNaN(Number(st.delivMinDays))) {
+    var minD = Number(st.delivMinDays);
+    list = list.filter(function (r) { return r.days >= minD; });
+  }
+  if (st.delivMaxDays !== "" && !isNaN(Number(st.delivMaxDays))) {
+    var maxD = Number(st.delivMaxDays);
+    list = list.filter(function (r) { return r.days <= maxD; });
+  }
+  if (st.delivExactDate) {
+    list = list.filter(function (r) {
+      var d = (st.delivDateType === "dd") ? (r.deliveryDate || "") : (r.date || "");
+      return d.indexOf(st.delivExactDate) === 0;
+    });
+  }
+  if (st.delivDateFrom) {
+    list = list.filter(function (r) {
+      var d = (st.delivDateType === "dd") ? (r.deliveryDate || "") : (r.date || "");
+      return d >= st.delivDateFrom;
+    });
+  }
+  if (st.delivDateTo) {
+    list = list.filter(function (r) {
+      var d = (st.delivDateType === "dd") ? (r.deliveryDate || "") : (r.date || "");
+      return d <= st.delivDateTo;
+    });
+  }
+
+  var dq = (st.delivQ || "").trim().toLowerCase();
+  if (dq) {
+    list = list.filter(function (r) {
+      return [r.vendor, r.orderNo, r.barcode, r.product, r.size, r.date, r.deliveryDate, String(r.days)].join(" ").toLowerCase().indexOf(dq) >= 0;
+    });
+  }
+
+  if (st.delivSort === "days_desc") list.sort(function (a, b) { return (b.days || 0) - (a.days || 0); });
+  else if (st.delivSort === "days_asc") list.sort(function (a, b) { return (a.days || 0) - (b.days || 0); });
+  else if (st.delivSort === "od_desc") list.sort(function (a, b) { return (b.date || "").localeCompare(a.date || ""); });
+  else if (st.delivSort === "od_asc") list.sort(function (a, b) { return (a.date || "").localeCompare(b.date || ""); });
+  else if (st.delivSort === "dd_asc") list.sort(function (a, b) { return (a.deliveryDate || "").localeCompare(b.deliveryDate || ""); });
+  else list.sort(function (a, b) { return (b.deliveryDate || "").localeCompare(a.deliveryDate || ""); });
+
+  return list;
+}
+
+function pgDeliveryCheck() {
+  var fullList = data.delivery || [];
+  if (!fullList.length && typeof DELIVERY_ORDERS !== "undefined") {
+    data.delivery = DELIVERY_ORDERS.map(function (d) {
+      return { vendor: d[0], orderNo: d[1], barcode: d[2], product: d[3], size: d[4], date: d[5], deliveryDate: d[6], days: d[7], amount: d[8] };
+    });
+    fullList = data.delivery;
+  }
+
+  var fullCancels = (data.cancels || []).map(function (c) {
+    return {
+      vendor: c.vendor || "OTHER",
+      orderNo: c.precode || c.orderNo || "-",
+      barcode: c.barcode || "CANCEL",
+      product: c.product || "-",
+      size: c.size || "",
+      date: c.date || "",
+      deliveryDate: "CANCELLED",
+      days: c.age || 0,
+      amount: c.amount || 0,
+      isCancel: true
+    };
+  });
+
+  var isCancelView = (st.delivBracket === "cancel");
+  var activeSourceList = isCancelView ? fullCancels : fullList;
+
+  var vList = ["all", "SHIVIL", "SAMEER", "CDC / ZENTRA", "GURKIRAT"];
+  var vCounts = {};
+  vList.forEach(function (v) {
+    vCounts[v] = activeSourceList.filter(function (r) { return v === "all" || r.vendor === v; }).length;
+  });
+
+  var vendorFiltersHtml = '<div class="filters" style="margin-bottom:12px">' +
+    vList.map(function (v) {
+      var name = v === "all" ? "All Vendors" : v;
+      return '<button type="button" data-deliv-vendor="' + v + '" aria-pressed="' + (st.delivVendor === v) + '">' + name + ' · ' + vCounts[v] + '</button>';
+    }).join("") + '</div>';
+
+  var delivPool = (st.delivVendor === "all") ? fullList : fullList.filter(function (r) { return r.vendor === st.delivVendor; });
+  var cancelPool = (st.delivVendor === "all") ? fullCancels : fullCancels.filter(function (r) { return r.vendor === st.delivVendor; });
+
+  var totalN = delivPool.length || 1;
+  var sumDays = delivPool.reduce(function (a, r) { return a + (r.days || 0); }, 0);
+  var avgDays = Math.round(sumDays / totalN * 10) / 10;
+  var daysSorted = delivPool.map(function (r) { return r.days; }).sort(function (a, b) { return a - b; });
+  var medianDays = daysSorted.length ? daysSorted[Math.floor(daysSorted.length / 2)] : 0;
+  var fastN = delivPool.filter(function (r) { return r.days < 21; }).length;
+  var midN = delivPool.filter(function (r) { return r.days >= 21 && r.days <= 28; }).length;
+  var delayedN = delivPool.filter(function (r) { return r.days > 25; }).length;
+  var lateN = delivPool.filter(function (r) { return r.days > 28; }).length;
+  var late30N = delivPool.filter(function (r) { return r.days > 30; }).length;
+  var cancelN = cancelPool.length;
+  var cancelVal = cancelPool.reduce(function (a, r) { return a + (r.amount || 0); }, 0);
+
+  var kpisHtml = '<div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr));margin-bottom:16px">' +
+    '<div class="card kpi-card" data-deliv-bracket="all" tabindex="0" role="button" aria-label="All Delivered Orders" style="cursor:pointer">' +
+      '<div class="k-h"><span>📦 Total Delivered</span><span class="k-act">View &rarr;</span></div>' +
+      '<div class="k-b"><b>' + delivPool.length.toLocaleString("en-IN") + '</b><span class="pill good">Orders</span></div>' +
+      '<div style="font-size:11px;color:var(--mute);margin-top:4px">Orders with barcode recorded</div>' +
+    '</div>' +
+    '<div class="card kpi-card">' +
+      '<div class="k-h"><span>⏱️ Average Turnaround</span><span class="k-act">SLA</span></div>' +
+      '<div class="k-b"><b>' + avgDays + ' days</b><span class="pill ' + (avgDays <= 21 ? "good" : "warn") + '">Median ' + medianDays + 'd</span></div>' +
+      '<div style="font-size:11px;color:var(--mute);margin-top:4px">Order date to barcode pasted</div>' +
+    '</div>' +
+    '<div class="card kpi-card" data-deliv-bracket="delayed" tabindex="0" role="button" aria-label="Delayed Delivered (>25 days)" style="cursor:pointer;border-left:3px solid var(--bad)">' +
+      '<div class="k-h"><span style="color:var(--bad)">⚠️ Delayed Delivered</span><span class="k-act">View &rarr;</span></div>' +
+      '<div class="k-b"><b>' + delayedN.toLocaleString("en-IN") + '</b><span class="pill bad">' + Math.round(delayedN / totalN * 100) + '%</span></div>' +
+      '<div style="font-size:11px;color:var(--mute);margin-top:4px">&gt;25d (' + lateN + ' &gt;28d · ' + late30N + ' &gt;30d)</div>' +
+    '</div>' +
+    '<div class="card kpi-card" data-deliv-bracket="fast" tabindex="0" role="button" aria-label="Fast Delivery (<21 days)" style="cursor:pointer">' +
+      '<div class="k-h"><span>⚡ Fast (&lt;21d)</span><span class="k-act">View &rarr;</span></div>' +
+      '<div class="k-b"><b>' + fastN.toLocaleString("en-IN") + '</b><span class="pill good">' + Math.round(fastN / totalN * 100) + '%</span></div>' +
+      '<div style="font-size:11px;color:var(--mute);margin-top:4px">Delivered within 3 weeks</div>' +
+    '</div>' +
+    '<div class="card kpi-card" data-deliv-bracket="mid" tabindex="0" role="button" aria-label="Standard Delivery (21-28 days)" style="cursor:pointer">' +
+      '<div class="k-h"><span>✓ Standard (21-28d)</span><span class="k-act">View &rarr;</span></div>' +
+      '<div class="k-b"><b>' + midN.toLocaleString("en-IN") + '</b><span class="pill warn">' + Math.round(midN / totalN * 100) + '%</span></div>' +
+      '<div style="font-size:11px;color:var(--mute);margin-top:4px">Within 3 to 4 weeks</div>' +
+    '</div>' +
+    '<div class="card kpi-card" data-deliv-bracket="cancel" tabindex="0" role="button" aria-label="Cancelled Orders" style="cursor:pointer;border-left:3px solid var(--deep)">' +
+      '<div class="k-h"><span style="color:var(--deep)">🚫 Cancelled</span><span class="k-act">View &rarr;</span></div>' +
+      '<div class="k-b"><b>' + cancelN.toLocaleString("en-IN") + '</b><span class="pill deep">' + inr(cancelVal) + '</span></div>' +
+      '<div style="font-size:11px;color:var(--mute);margin-top:4px">Cancelled with PRECODE</div>' +
+    '</div>' +
+  '</div>';
+
+  var bracketFilterHtml = '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:12px">' +
+    '<div class="seg" role="tablist">' +
+      '<button type="button" data-deliv-bracket="all" aria-selected="' + (st.delivBracket === "all") + '">All delivered (' + delivPool.length + ')</button>' +
+      '<button type="button" data-deliv-bracket="delayed" aria-selected="' + (st.delivBracket === "delayed") + '" style="' + (st.delivBracket === "delayed" ? "background:var(--bad);color:#fff;" : "color:var(--bad);font-weight:700;") + '">⚠️ Delayed Delivered &gt;25d (' + delayedN + ')</button>' +
+      '<button type="button" data-deliv-bracket="late" aria-selected="' + (st.delivBracket === "late") + '">🔴 Late &gt;28d (' + lateN + ')</button>' +
+      '<button type="button" data-deliv-bracket="late30" aria-selected="' + (st.delivBracket === "late30") + '">🚨 Severe &gt;30d (' + late30N + ')</button>' +
+      '<button type="button" data-deliv-bracket="fast" aria-selected="' + (st.delivBracket === "fast") + '">⚡ &lt;21d Fast (' + fastN + ')</button>' +
+      '<button type="button" data-deliv-bracket="mid" aria-selected="' + (st.delivBracket === "mid") + '">✓ 21-28d (' + midN + ')</button>' +
+      '<button type="button" data-deliv-bracket="cancel" aria-selected="' + (st.delivBracket === "cancel") + '" style="' + (st.delivBracket === "cancel" ? "background:var(--deep);color:#fff;" : "color:var(--deep);font-weight:700;") + '">🚫 Cancelled (' + cancelN + ')</button>' +
+    '</div>' +
+  '</div>';
+
+  var list = getCurrentDelivFilteredList();
   var limit = st.delivLimit || 100;
   var shown = list.slice(0, limit);
 
@@ -1569,6 +1733,7 @@ function getCurrentDelivFilteredList() {
     '</div>' +
     foot();
 }
+
 
 function pgSheets() {
   var B = visible(), by = bySheet(B), tot = count(B) || 1, keys = Object.keys(by).sort(function (a, b) { return by[b].n - by[a].n; });
@@ -1937,6 +2102,7 @@ window.__app = { sync: sync, data: function () { return data; }, cfg: cfg, trans
 </script>
 </body>
 </html>
+
 
 
 
