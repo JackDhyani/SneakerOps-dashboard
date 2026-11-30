@@ -1471,6 +1471,9 @@ function getCurrentDelivFilteredList() {
     });
     fullList = data.delivery;
   }
+  if ((!data.cancels || !data.cancels.length) && typeof SNAP !== "undefined" && SNAP.cancels) {
+    data.cancels = prep(JSON.parse(JSON.stringify(SNAP.cancels)), SNAP.asOf);
+  }
   var fullCancels = (data.cancels || []).map(function (c) {
     return {
       vendor: c.vendor || "OTHER",
@@ -1493,7 +1496,7 @@ function getCurrentDelivFilteredList() {
 
   var list = pool.slice();
   if (st.delivBracket === "cancel") {
-    // Already in cancel view
+    // Show all cancelled orders for the selected vendor
   } else if (st.delivBracket === "d10_20" || st.delivBracket === "10-20") list = list.filter(function (r) { return r.days >= 10 && r.days <= 20; });
   else if (st.delivBracket === "d20_30" || st.delivBracket === "20-30") list = list.filter(function (r) { return r.days >= 20 && r.days <= 30; });
   else if (st.delivBracket === "d30_40" || st.delivBracket === "30-40") list = list.filter(function (r) { return r.days >= 30 && r.days <= 40; });
@@ -1514,39 +1517,39 @@ function getCurrentDelivFilteredList() {
   else if (st.delivBracket === "d29_30") list = list.filter(function (r) { return r.days >= 29 && r.days <= 30; });
   else if (st.delivBracket === "d31_45") list = list.filter(function (r) { return r.days >= 31 && r.days <= 45; });
 
-  // Exact single days filter
-  if (st.delivExactDays !== "" && !isNaN(Number(st.delivExactDays))) {
-    var ed = Number(st.delivExactDays);
-    list = list.filter(function (r) { return r.days === ed; });
-  }
-  // Min days filter
-  if (st.delivMinDays !== "" && !isNaN(Number(st.delivMinDays))) {
-    var minD = Number(st.delivMinDays);
-    list = list.filter(function (r) { return r.days >= minD; });
-  }
-  // Max days filter
-  if (st.delivMaxDays !== "" && !isNaN(Number(st.delivMaxDays))) {
-    var maxD = Number(st.delivMaxDays);
-    list = list.filter(function (r) { return r.days <= maxD; });
+  // Only apply delivery turnaround days filter to delivered orders, not cancelled orders
+  if (!isCancelView) {
+    if (st.delivExactDays !== "" && !isNaN(Number(st.delivExactDays))) {
+      var ed = Number(st.delivExactDays);
+      list = list.filter(function (r) { return r.days === ed; });
+    }
+    if (st.delivMinDays !== "" && !isNaN(Number(st.delivMinDays))) {
+      var minD = Number(st.delivMinDays);
+      list = list.filter(function (r) { return r.days >= minD; });
+    }
+    if (st.delivMaxDays !== "" && !isNaN(Number(st.delivMaxDays))) {
+      var maxD = Number(st.delivMaxDays);
+      list = list.filter(function (r) { return r.days <= maxD; });
+    }
   }
 
   // Exact single date filter
   if (st.delivExactDate) {
     list = list.filter(function (r) {
-      var d = (st.delivDateType === "dd") ? (r.deliveryDate || "") : (r.date || "");
+      var d = (isCancelView || st.delivDateType === "od") ? (r.date || "") : (r.deliveryDate || "");
       return d.indexOf(st.delivExactDate) === 0;
     });
   }
   // Date range filter
   if (st.delivDateFrom) {
     list = list.filter(function (r) {
-      var d = (st.delivDateType === "dd") ? (r.deliveryDate || "") : (r.date || "");
+      var d = (isCancelView || st.delivDateType === "od") ? (r.date || "") : (r.deliveryDate || "");
       return d >= st.delivDateFrom;
     });
   }
   if (st.delivDateTo) {
     list = list.filter(function (r) {
-      var d = (st.delivDateType === "dd") ? (r.deliveryDate || "") : (r.date || "");
+      var d = (isCancelView || st.delivDateType === "od") ? (r.date || "") : (r.deliveryDate || "");
       return d <= st.delivDateTo;
     });
   }
@@ -1575,6 +1578,10 @@ function pgDeliveryCheck() {
       return { vendor: d[0], orderNo: d[1], barcode: d[2], product: d[3], size: d[4], date: d[5], deliveryDate: d[6], days: d[7], amount: d[8] };
     });
     fullList = data.delivery;
+  }
+
+  if ((!data.cancels || !data.cancels.length) && typeof SNAP !== "undefined" && SNAP.cancels) {
+    data.cancels = prep(JSON.parse(JSON.stringify(SNAP.cancels)), SNAP.asOf);
   }
 
   var fullCancels = (data.cancels || []).map(function (c) {
@@ -1749,7 +1756,7 @@ function pgDeliveryCheck() {
     '<th>Barcode</th>' +
     '<th style="text-align:right">Amount</th>' +
     '</tr></thead><tbody>' +
-    (shown.map(delivRowHtml).join("") || '<tr><td colspan="9" class="empty">No orders match this filter. Try adjusting your date or days criteria.</td></tr>') +
+    (shown.map(delivRowHtml).join("") || '<tr><td colspan="9" class="empty" style="padding:28px 16px;text-align:center"><div style="font-size:14px;font-weight:600;margin-bottom:6px">No orders match this filter combination.</div><div style="font-size:12px;color:var(--mute);margin-bottom:12px">Filters like Exact day, Date range, or Bracket might be conflicting.</div><button class="btn soft" type="button" data-act="deliv-clear" style="color:var(--pri);font-weight:700">✕ Reset all filters</button></td></tr>') +
     '</tbody></table></div>' +
     (list.length > limit ? '<div style="text-align:center;margin-top:16px"><button class="btn soft" type="button" data-act="more-deliv">Show 100 more (' + (list.length - limit) + ' left of ' + list.length + ')</button></div>' : '');
 
@@ -1942,6 +1949,12 @@ document.addEventListener("click", function (e) {
   }
   if (t.hasAttribute("data-deliv-bracket")) {
     st.delivBracket = t.getAttribute("data-deliv-bracket");
+    st.delivExactDays = "";
+    st.delivMinDays = "";
+    st.delivMaxDays = "";
+    st.delivExactDate = "";
+    st.delivDateFrom = "";
+    st.delivDateTo = "";
     st.delivLimit = 100;
     render();
     return;
@@ -2057,6 +2070,9 @@ document.addEventListener("change", function (e) {
   var id = e.target && e.target.id;
   if (id === "delivDaysFilter") {
     st.delivBracket = e.target.value;
+    st.delivExactDays = "";
+    st.delivMinDays = "";
+    st.delivMaxDays = "";
     st.delivLimit = 100;
     render();
     return;
@@ -2101,7 +2117,7 @@ document.addEventListener("input", function (e) {
   else if (id === "oq") { st.q = e.target.value; st.limit = 100; var L = filtered(); tbl.innerHTML = tableHtml(L, true, st.limit); cnt.textContent = count(L) + " lines, " + inr(sum(L, function (r) { return r.cur === "INR" ? r.amount : 0; })) + " at order price"; }
   else if (id === "vq") { st.vq = e.target.value; st.limit = 100; render(); }
   else if (id === "delivSearch") { st.delivQ = e.target.value; st.delivLimit = 100; render(); var inp = $("delivSearch"); if (inp && inp.focus) { inp.focus(); var v = inp.value; inp.value = ""; inp.value = v; } }
-  else if (id === "delivExactDays") { st.delivExactDays = e.target.value; st.delivMinDays = ""; st.delivMaxDays = ""; st.delivLimit = 100; render(); var inp2 = $("delivExactDays"); if (inp2 && inp2.focus) { inp2.focus(); var v2 = inp2.value; inp2.value = ""; inp2.value = v2; } }
+  else if (id === "delivExactDays") { st.delivExactDays = e.target.value; st.delivMinDays = ""; st.delivMaxDays = ""; if (st.delivBracket === "cancel" || st.delivBracket === "delayed") st.delivBracket = "all"; st.delivLimit = 100; render(); var inp2 = $("delivExactDays"); if (inp2 && inp2.focus) { inp2.focus(); var v2 = inp2.value; inp2.value = ""; inp2.value = v2; } }
   else if (id === "delivMinDays") { st.delivMinDays = e.target.value; st.delivExactDays = ""; st.delivLimit = 100; render(); var inp3 = $("delivMinDays"); if (inp3 && inp3.focus) { inp3.focus(); var v3 = inp3.value; inp3.value = ""; inp3.value = v3; } }
   else if (id === "delivMaxDays") { st.delivMaxDays = e.target.value; st.delivExactDays = ""; st.delivLimit = 100; render(); var inp4 = $("delivMaxDays"); if (inp4 && inp4.focus) { inp4.focus(); var v4 = inp4.value; inp4.value = ""; inp4.value = v4; } }
   else if (id === "calcPrice" || id === "calcDaily") { runCalc(); }
@@ -2134,6 +2150,8 @@ window.__app = { sync: sync, data: function () { return data; }, cfg: cfg, trans
 </script>
 </body>
 </html>
+
+
 
 
 
