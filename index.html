@@ -329,7 +329,7 @@ var cfg = (function () {
   return { key: c.key || DEFAULT_KEY, interval: c.interval || DEFAULT_INTERVAL, extras: !!c.extras, theme: c.theme === "light" || c.theme === "dark" ? c.theme : "auto" };
 })();
 function saveCfg() { ls("sneakerops.v2", JSON.stringify(cfg)); }
-var st = { view: "overview", sheet: "all", band: "all", q: "", sk: "age", asc: false, limit: 100, trend: "month", chk: "tracking", month: "all", from: "", to: "", sq: "", scope: "all", sdate: false, rateVendor: "all", rendered: false, vsel: "all", vtab: "all", vbd: "month", vmonth: "all", vband: "all", vq: "", metric: "count", dismissBanner: false, delivVendor: "all", delivBracket: "all", delivExactDays: "", delivMinDays: "", delivMaxDays: "", delivDateType: "od", delivExactDate: "", delivDateFrom: "", delivDateTo: "", delivQ: "", delivSort: "dd_desc", delivLimit: 100, stratTab: "sku", stratCat: "shoe", stratVendor: "all", stratBrand: "all", stratSort: "orders_desc", stratQ: "", stratLimit: 50, stratSection: "top", cogsVendor: "all", cogsMonth: "all", cogsTab: "skus", cogsSort: "profit_desc", cogsQ: "", cogsLimit: 50, cogsOpenKey: "", cogsOpenMonth: "all", cogsOpenLimit: 40, mtoStore: "all", mtoVendor: "all", mtoMonth: "all", mtoTab: "products", mtoSort: "profit_desc", mtoQ: "", mtoLimit: 50, mtoOpenKey: "" };
+var st = { view: "overview", sheet: "all", band: "all", q: "", sk: "age", asc: false, limit: 100, trend: "month", chk: "tracking", month: "all", from: "", to: "", sq: "", scope: "all", sdate: false, rateVendor: "all", rendered: false, vsel: "all", vtab: "all", vbd: "month", vmonth: "all", vband: "all", vq: "", metric: "count", dismissBanner: false, delivVendor: "all", delivBracket: "all", delivExactDays: "", delivMinDays: "", delivMaxDays: "", delivDateType: "od", delivExactDate: "", delivDateFrom: "", delivDateTo: "", delivQ: "", delivSort: "dd_desc", delivLimit: 100, stratTab: "sku", stratCat: "shoe", stratVendor: "all", stratBrand: "all", stratSort: "orders_desc", stratQ: "", stratLimit: 50, stratSection: "top", cogsVendor: "all", cogsMonth: "all", cogsTab: "skus", cogsSort: "profit_desc", cogsQ: "", cogsLimit: 50, cogsOpenKey: "", cogsOpenMonth: "all", cogsOpenLimit: 40, mtoStore: "all", mtoVendor: "all", mtoMonth: "all", mtoTab: "top_shoes", mtoSort: "profit_desc", mtoQ: "", mtoLimit: 50, mtoOpenKey: "" };
 function vendorOf(name) {
   var s = String(name || "").toUpperCase();
   if (s.indexOf("SHIVIL") >= 0) return "SHIVIL";
@@ -2894,7 +2894,8 @@ function buildMtoProducts(rows) {
     var pk = (sku && !isGeneric) ? ("SKU:" + sku) : ("NAME:" + name.toLowerCase());
     var it = map[pk];
     if (!it) {
-      it = map[pk] = { key: pk, sku: sku, name: name, isGeneric: isGeneric, n: 0, buy: 0, sold: 0, profit: 0, loss: 0, m: {}, stores: {}, orders: [] };
+      var isShoeIt = isCogsShoeItem(name, sku) && !/GOYARD|WHOOP|TOILETRY|BELT|SCARF|GLASSES|BAND\b/i.test(name + " " + sku);
+      it = map[pk] = { key: pk, sku: sku, name: name, isGeneric: isGeneric, isShoe: isShoeIt, n: 0, buy: 0, sold: 0, profit: 0, loss: 0, m: {}, stores: {}, orders: [] };
     }
     it.n++;
     it.buy += (r[8] || 0);
@@ -3039,6 +3040,11 @@ function renderMtoView(sectionSwitcherHtml) {
 
   var prods = buildMtoProducts(rows);
   var skuOnlyProds = prods.filter(function (p) { return p.sku && !p.isGeneric; });
+  var shoeOnlyProds = prods.filter(function (p) { return p.isShoe; });
+  var topShoeItem = (shoeOnlyProds.length ? shoeOnlyProds : prods).slice().sort(function (a, b) { return (b.n - a.n) || (b.profit - a.profit); })[0] || null;
+  var topShoe2 = (shoeOnlyProds.length ? shoeOnlyProds : prods).slice().sort(function (a, b) { return (b.n - a.n) || (b.profit - a.profit); })[1] || null;
+  var topOrderedItem = prods.slice().sort(function (a, b) { return (b.n - a.n) || (b.profit - a.profit); })[0] || null;
+  var topOrdered2 = prods.slice().sort(function (a, b) { return (b.n - a.n) || (b.profit - a.profit); })[1] || null;
   var topSkuItem = (skuOnlyProds.length ? skuOnlyProds : prods).slice().sort(function (a, b) { return (b.n - a.n) || (b.profit - a.profit); })[0] || null;
   var topGainerItem = prods.slice().sort(function (a, b) { return (b.profit - a.profit) || (b.n - a.n); })[0] || null;
   var topGainerSku = skuOnlyProds.slice().sort(function (a, b) { return (b.profit - a.profit) || (b.n - a.n); })[0] || null;
@@ -3046,6 +3052,15 @@ function renderMtoView(sectionSwitcherHtml) {
   var topUpcoming = upcomingList[0] || null;
   var topUpcoming2 = upcomingList[1] || null;
   var bestPerPair = prods.filter(function (p) { return p.n >= 2 && p.profit > 0; }).sort(function (a, b) { return (b.avgProfit - a.avgProfit) || (b.margin - a.margin); })[0] || topGainerItem;
+
+  // Compute Most Ordered Shoe Sizes across filtered MTO rows
+  var mtoSizeCounts = {};
+  rows.forEach(function (r) {
+    var sz = r[7] || "";
+    if (sz && !/^(ONE SIZE|OS|XS|S|M|L|XL|XXL)$/i.test(sz)) mtoSizeCounts[sz] = (mtoSizeCounts[sz] || 0) + 1;
+  });
+  var mtoTopSizes = Object.keys(mtoSizeCounts).map(function (k) { return { sz: k, n: mtoSizeCounts[k] }; }).sort(function (a, b) { return b.n - a.n; });
+  var topSize = mtoTopSizes[0] || null;
 
   // Store & Month & Vendor filter bar
   var filterBarHtml = '<div class="filters" style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
@@ -3089,28 +3104,49 @@ function renderMtoView(sectionSwitcherHtml) {
     '</div>' +
   '</div>';
 
-  // Row 2: 4 Strategic MTO Keypoints (Top SKU, Top Gainer, Upcoming Top Product, Repeat High-Gain Star)
+  // Row 2: 6 Strategic MTO Keypoints (Top Shoe, Top Ordered, Most Ordered Size/SKU, Top Gainer, Upcoming Top Product, Best Profit/Pair)
   var kpisRow2Html = '<div style="margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px">' +
     '<div style="font-size:12px;font-weight:700;color:var(--ink)">🏬 Store Pre Orders (MTO) Key Intelligence</div>' +
-    '<div style="font-size:11px;color:var(--mute)">Click any card to sort and inspect the full product list</div>' +
+    '<div style="font-size:11px;color:var(--mute)">Click any card to inspect the full ranked list &amp; order dates</div>' +
   '</div>' +
   '<div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin-bottom:16px">' +
-    '<div class="card kpi-card" data-mto-jump="products|orders_desc" tabindex="0" role="button" style="cursor:pointer;border-left:3px solid var(--pri)">' +
-      '<div class="k-h"><span style="color:var(--pri)">🔥 Top SKU (Most Ordered)</span><span class="k-act">Volume &rarr;</span></div>' +
-      (topSkuItem
-        ? '<div class="k-b"><b style="font-size:20px;white-space:nowrap">' + topSkuItem.n + ' orders</b>' + (topSkuItem.sku ? '<span class="pill info" style="font-family:monospace">' + esc(topSkuItem.sku) + '</span>' : '') + '</div>' +
-          '<div style="font-size:12px;font-weight:600;color:var(--ink);margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(topSkuItem.name) + '">' + esc(topSkuItem.name) + '</div>' +
-          '<div style="font-size:11px;color:var(--mute);margin-top:2px">Profit <b style="color:var(--good)">' + inrSigned(topSkuItem.profit) + '</b> (' + topSkuItem.margin + '%) · Avg ' + inr(topSkuItem.avgSold) + '</div>'
+    // 1. Top Shoe (Footwear Only)
+    '<div class="card kpi-card" data-mto-jump="top_shoes|orders_desc" tabindex="0" role="button" style="cursor:pointer;border-left:3px solid var(--good)">' +
+      '<div class="k-h"><span style="color:var(--good)">👟 Top Shoe</span><span class="k-act">Footwear &rarr;</span></div>' +
+      (topShoeItem
+        ? '<div class="k-b"><b style="font-size:20px;white-space:nowrap">' + topShoeItem.n + ' pairs</b>' + (topShoeItem.sku ? '<span class="pill good" style="font-family:monospace">' + esc(topShoeItem.sku) + '</span>' : '') + '</div>' +
+          '<div style="font-size:12px;font-weight:600;color:var(--ink);margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(topShoeItem.name) + '">' + esc(topShoeItem.name) + '</div>' +
+          '<div style="font-size:11px;color:var(--mute);margin-top:2px">Profit <b style="color:var(--good)">' + inrSigned(topShoeItem.profit) + '</b> (' + topShoeItem.margin + '%)' + (topShoe2 ? ' · #2: ' + esc(topShoe2.sku || topShoe2.name.slice(0, 14)) + ' (' + topShoe2.n + ')' : '') + '</div>'
         : '<div class="k-b"><b>—</b></div>') +
     '</div>' +
+    // 2. Top Ordered (Overall #1 Product)
+    '<div class="card kpi-card" data-mto-jump="most_ordered|orders_desc" tabindex="0" role="button" style="cursor:pointer;border-left:3px solid var(--pri)">' +
+      '<div class="k-h"><span style="color:var(--pri)">🔥 Top Ordered</span><span class="k-act">All MTO &rarr;</span></div>' +
+      (topOrderedItem
+        ? '<div class="k-b"><b style="font-size:20px;white-space:nowrap">' + topOrderedItem.n + ' orders</b>' + (topOrderedItem.sku ? '<span class="pill info" style="font-family:monospace">' + esc(topOrderedItem.sku) + '</span>' : '') + '</div>' +
+          '<div style="font-size:12px;font-weight:600;color:var(--ink);margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(topOrderedItem.name) + '">' + esc(topOrderedItem.name) + '</div>' +
+          '<div style="font-size:11px;color:var(--mute);margin-top:2px">Buy ' + inr(topOrderedItem.buy) + ' &rarr; Sold ' + inr(topOrderedItem.sold) + (topOrdered2 ? ' · #2 (' + topOrdered2.n + ')' : '') + '</div>'
+        : '<div class="k-b"><b>—</b></div>') +
+    '</div>' +
+    // 3. Most Ordered (Top SKU & Top Size)
+    '<div class="card kpi-card" data-mto-jump="most_ordered|orders_desc" tabindex="0" role="button" style="cursor:pointer;border-left:3px solid #38bdf8">' +
+      '<div class="k-h"><span style="color:#38bdf8">📊 Most Ordered (Size &amp; SKU)</span><span class="k-act">Demand &rarr;</span></div>' +
+      (topSize
+        ? '<div class="k-b"><b style="font-size:20px;white-space:nowrap">' + esc(topSize.sz) + '</b><span class="pill info">' + topSize.n + ' orders</span></div>' +
+          '<div style="font-size:12px;font-weight:600;color:var(--ink);margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + mtoTopSizes.slice(0, 4).map(function (z) { return z.sz + ' (' + z.n + ')'; }).join(' · ') + '</div>' +
+          '<div style="font-size:11px;color:var(--mute);margin-top:2px">Top SKU: <b>' + esc(topSkuItem ? topSkuItem.sku : "-") + '</b> (' + (topSkuItem ? topSkuItem.n : 0) + ' ord)</div>'
+        : '<div class="k-b"><b>—</b></div>') +
+    '</div>' +
+    // 4. Top Gainer (Highest Profit)
     '<div class="card kpi-card" data-mto-jump="products|profit_desc" tabindex="0" role="button" style="cursor:pointer;border-left:3px solid var(--good)">' +
-      '<div class="k-h"><span style="color:var(--good)">🚀 Top Gainer (Highest Profit)</span><span class="k-act">Gain &rarr;</span></div>' +
+      '<div class="k-h"><span style="color:var(--good)">🚀 Top Gainer</span><span class="k-act">Highest Profit &rarr;</span></div>' +
       (topGainerItem
         ? '<div class="k-b"><b style="color:var(--good);font-size:20px;white-space:nowrap">' + inrShort(topGainerItem.profit, true) + '</b><span class="pill good">' + topGainerItem.margin + '%</span></div>' +
           '<div style="font-size:12px;font-weight:600;color:var(--ink);margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(topGainerItem.name) + '">' + esc(topGainerItem.name) + '</div>' +
           '<div style="font-size:11px;color:var(--mute);margin-top:2px">Buy ' + inr(topGainerItem.buy) + ' &rarr; Sold ' + inr(topGainerItem.sold) + (topGainerSku && topGainerSku !== topGainerItem ? ' · Top SKU: ' + esc(topGainerSku.sku) : '') + '</div>'
         : '<div class="k-b"><b>—</b></div>') +
     '</div>' +
+    // 5. Upcoming Top Product
     '<div class="card kpi-card" data-mto-jump="upcoming|orders_desc" tabindex="0" role="button" style="cursor:pointer;border-left:3px solid #a855f7;background:linear-gradient(135deg, var(--card) 0%, rgba(168,85,247,0.08) 100%)">' +
       '<div class="k-h"><span style="color:#c084fc">🔮 Upcoming Top Product</span><span class="k-act">Forecast &rarr;</span></div>' +
       (topUpcoming
@@ -3119,8 +3155,9 @@ function renderMtoView(sectionSwitcherHtml) {
           '<div style="font-size:11px;color:var(--mute);margin-top:2px">Oct/Nov/Dec: <b>' + topUpcoming.m6[3] + '/' + topUpcoming.m6[4] + '/' + topUpcoming.m6[5] + '</b> · ' + topUpcoming.margin + '%' + (topUpcoming2 ? ' · #2 ' + esc(topUpcoming2.sku || topUpcoming2.name.slice(0, 14)) : '') + '</div>'
         : '<div class="k-b"><b>—</b></div>') +
     '</div>' +
+    // 6. Best Profit / Pair Star
     '<div class="card kpi-card" data-mto-jump="products|avg_profit_desc" tabindex="0" role="button" style="cursor:pointer;border-left:3px solid #f59e0b">' +
-      '<div class="k-h"><span style="color:#f59e0b">💎 Best Profit / Pair Star</span><span class="k-act">High Ticket &rarr;</span></div>' +
+      '<div class="k-h"><span style="color:#f59e0b">💎 Best Profit / Pair</span><span class="k-act">High Ticket &rarr;</span></div>' +
       (bestPerPair
         ? '<div class="k-b"><b style="color:#f59e0b;font-size:20px;white-space:nowrap">' + inrShort(bestPerPair.avgProfit, true) + '/pr</b><span class="pill warn">' + bestPerPair.n + ' ord</span></div>' +
           '<div style="font-size:12px;font-weight:600;color:var(--ink);margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(bestPerPair.name) + '">' + esc(bestPerPair.name) + '</div>' +
@@ -3128,7 +3165,6 @@ function renderMtoView(sectionSwitcherHtml) {
         : '<div class="k-b"><b>—</b></div>') +
     '</div>' +
   '</div>';
-
   // Charts: Left = Monthly MTO Trend, Right = Store Code Performance
   var mRowsAll = getMtoRowsFiltered(true, false);
   var mMap = {};
@@ -3192,6 +3228,16 @@ function renderMtoView(sectionSwitcherHtml) {
         '<div style="height:7px;background:var(--soft);border-radius:999px;overflow:hidden"><div style="height:100%;width:' + w + '%;background:' + (s.margin >= 21.5 ? 'var(--good)' : 'var(--pri)') + ';border-radius:999px"></div></div>' +
       '</div>';
     }).join("") +
+    (mtoTopSizes.length
+      ? '<div style="border-top:1px solid var(--line);padding-top:10px;margin-top:12px">' +
+          '<div style="font-size:12px;font-weight:700;color:var(--ink);margin-bottom:8px">📏 Most Ordered MTO Shoe Sizes</div>' +
+          '<div style="display:flex;flex-wrap:wrap;gap:6px">' +
+            mtoTopSizes.slice(0, 10).map(function (z, zi) {
+              return '<span class="pill ' + (zi < 3 ? 'good' : (zi < 6 ? 'info' : '')) + '" style="font-size:11px;padding:4px 8px"><b>' + esc(z.sz) + '</b> · ' + z.n + '</span>';
+            }).join("") +
+          '</div>' +
+        '</div>'
+      : '') +
   '</div>';
 
   var chartsHtml = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px;margin-bottom:16px">' +
@@ -3201,8 +3247,10 @@ function renderMtoView(sectionSwitcherHtml) {
   // Detail Sub-tabs
   var subTabsHtml = '<div id="mtoDetailAnchor" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:12px">' +
     '<div class="seg" role="tablist">' +
-      '<button type="button" data-mto-tab="products" aria-selected="' + (st.mtoTab === "products") + '">🔑 Top MTO Products &amp; SKUs (' + prods.length + ')</button>' +
-      '<button type="button" data-mto-tab="upcoming" aria-selected="' + (st.mtoTab === "upcoming") + '" style="' + (st.mtoTab === "upcoming" ? "background:#7c3aed;color:#fff;" : "color:#c084fc;font-weight:700;") + '">🔮 Upcoming Top Products (' + upcomingList.length + ')</button>' +
+      '<button type="button" data-mto-tab="top_shoes" aria-selected="' + (st.mtoTab === "top_shoes") + '" style="' + (st.mtoTab === "top_shoes" ? "background:var(--good);color:#fff;" : "color:var(--good);font-weight:700;") + '">👟 Top Shoes (' + shoeOnlyProds.length + ')</button>' +
+      '<button type="button" data-mto-tab="most_ordered" aria-selected="' + (st.mtoTab === "most_ordered") + '" style="' + (st.mtoTab === "most_ordered" ? "background:var(--pri);color:#fff;" : "color:var(--pri);font-weight:700;") + '">🔥 Most Ordered (' + prods.length + ')</button>' +
+      '<button type="button" data-mto-tab="products" aria-selected="' + (st.mtoTab === "products") + '">🚀 Top Gainers (' + prods.length + ')</button>' +
+      '<button type="button" data-mto-tab="upcoming" aria-selected="' + (st.mtoTab === "upcoming") + '" style="' + (st.mtoTab === "upcoming" ? "background:#7c3aed;color:#fff;" : "color:#c084fc;font-weight:700;") + '">🔮 Upcoming (' + upcomingList.length + ')</button>' +
       '<button type="button" data-mto-tab="orders" aria-selected="' + (st.mtoTab === "orders") + '">🧾 All MTO Orders (' + rows.length + ')</button>' +
       '<button type="button" data-mto-tab="loss" aria-selected="' + (st.mtoTab === "loss") + '" style="' + (st.mtoTab === "loss" ? "background:var(--bad);color:#fff;" : "color:var(--bad);font-weight:700;") + '">⚠️ Loss MTO (' + lossCnt + ')</button>' +
     '</div>' +
@@ -3280,11 +3328,13 @@ function renderMtoView(sectionSwitcherHtml) {
     '</tbody></table></div>' +
     (oList.length > limit ? '<div style="text-align:center;margin-top:16px"><button class="btn soft" type="button" data-act="more-mto">Show 50 more (' + (oList.length - limit) + ' left of ' + oList.length + ')</button></div>' : '');
   } else {
-    var pList = prods.filter(function (p) { return !q || (p.sku + " " + p.name).toLowerCase().indexOf(q) >= 0; });
-    if (st.mtoSort === "orders_desc") pList.sort(function (a, b) { return (b.n - a.n) || (b.profit - a.profit); });
-    else if (st.mtoSort === "avg_profit_desc") pList.sort(function (a, b) { return (b.avgProfit - a.avgProfit) || (b.profit - a.profit); });
-    else if (st.mtoSort === "margin_desc") pList.sort(function (a, b) { return (b.margin - a.margin) || (b.profit - a.profit); });
-    else if (st.mtoSort === "sold_desc") pList.sort(function (a, b) { return (b.sold - a.sold) || (b.n - a.n); });
+    var baseProds = (st.mtoTab === "top_shoes") ? shoeOnlyProds : prods;
+    var pList = baseProds.filter(function (p) { return !q || (p.sku + " " + p.name).toLowerCase().indexOf(q) >= 0; });
+    var effSort = (st.mtoTab === "top_shoes" || st.mtoTab === "most_ordered") ? "orders_desc" : st.mtoSort;
+    if (effSort === "orders_desc") pList.sort(function (a, b) { return (b.n - a.n) || (b.profit - a.profit); });
+    else if (effSort === "avg_profit_desc") pList.sort(function (a, b) { return (b.avgProfit - a.avgProfit) || (b.profit - a.profit); });
+    else if (effSort === "margin_desc") pList.sort(function (a, b) { return (b.margin - a.margin) || (b.profit - a.profit); });
+    else if (effSort === "sold_desc") pList.sort(function (a, b) { return (b.sold - a.sold) || (b.n - a.n); });
     else pList.sort(function (a, b) { return (b.profit - a.profit) || (b.n - a.n); });
     var pShown = pList.slice(0, limit);
     tableHtml = '<div class="scroll"><table style="min-width:980px"><thead><tr>' +
